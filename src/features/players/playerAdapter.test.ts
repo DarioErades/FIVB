@@ -57,6 +57,17 @@ test('fetchPlayer requests a single player by No', async () => {
   });
 });
 
+test('fetchPlayer lanza error si VIS devuelve un documento de error o sin No', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue({
+      ok: true,
+      text: () => Promise.resolve('<BadParameter id="1002">No</BadParameter>'),
+    })
+  );
+  await expect(fetchPlayer('invalid')).rejects.toThrow(/BadParameter/);
+});
+
 test('fetchPlayer parses birth, physical, reach and career detail fields', async () => {
   vi.stubGlobal(
     'fetch',

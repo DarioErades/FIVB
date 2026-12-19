@@ -1,4 +1,5 @@
 import { fetchRfevbRanking, fetchRfevbTournamentsHtml } from '../../api/rfevbClient';
+import { hoyIso } from '../../lib/fechaLocal';
 import type { PlayerDetail } from '../../api/types';
 
 export interface RfevbRanking {
@@ -45,7 +46,7 @@ export function parseRfevbRankingPoints(puntosSinFormato: string): number {
 }
 
 export function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return hoyIso();
 }
 
 /** Finds this player's RFEVB athlete id and current RNVP points by matching last name + first name. */

@@ -134,7 +134,7 @@ export default function PlayerProfilePage() {
       </Link>
 
       <div className="mb-6 flex flex-wrap items-center gap-4 rounded-2xl border border-white/[0.07] bg-gradient-to-br from-white/[0.06] to-transparent p-6 shadow-2xl shadow-black/40">
-        <PlayerPhoto player={player} />
+        <PlayerPhoto key={player.no} player={player} />
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
             {player.firstName} {player.lastName}

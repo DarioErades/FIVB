@@ -2,7 +2,12 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { usePlayerIndex } from './usePlayerIndex';
 import { useRfevbRankingList } from './useRfevbRankingList';
-import { buildFivbNameIndex, findMatchingFivbPlayerInIndex, type RfevbSearchResult } from './rfevbSearchAdapter';
+import {
+  buscarJugadorFivbEnIndiceEspanol,
+  construirIndiceEspanolesFivb,
+  type IndiceEspanolesFivb,
+  type RfevbSearchResult,
+} from './rfevbSearchAdapter';
 import { normalizeName } from './rfevbAdapter';
 import PageHeader from '../../components/ui/PageHeader';
 import Select from '../../components/ui/Select';
@@ -27,10 +32,10 @@ function initials(firstName: string, lastName: string): string {
   return `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase() || '?';
 }
 
-function playerLink(result: RfevbSearchResult, fivbNameIndex: ReturnType<typeof buildFivbNameIndex>): string {
-  const match = findMatchingFivbPlayerInIndex(result, fivbNameIndex);
-  if (match) return `/players/${match.no}`;
-  return `/players/rfevb/${result.idPersona}?firstName=${encodeURIComponent(result.firstName)}&lastName=${encodeURIComponent(result.lastName)}&gender=${result.gender}&points=${result.points}`;
+function enlaceJugador(resultado: RfevbSearchResult, indiceEspanoles: IndiceEspanolesFivb): string {
+  const coincidencia = buscarJugadorFivbEnIndiceEspanol(resultado, indiceEspanoles);
+  if (coincidencia) return `/players/${coincidencia.no}`;
+  return `/players/rfevb/${resultado.idPersona}?firstName=${encodeURIComponent(resultado.firstName)}&lastName=${encodeURIComponent(resultado.lastName)}&gender=${resultado.gender}&points=${resultado.points}`;
 }
 
 export default function RfevbRankingPage() {
@@ -40,14 +45,21 @@ export default function RfevbRankingPage() {
 
   const rankingQuery = useRfevbRankingList(gender);
   const fivbPlayersQuery = usePlayerIndex();
-  const fivbNameIndex = useMemo(() => buildFivbNameIndex(fivbPlayersQuery.data ?? []), [fivbPlayersQuery.data]);
+  const indiceEspanoles = useMemo(
+    () => construirIndiceEspanolesFivb(fivbPlayersQuery.data ?? []),
+    [fivbPlayersQuery.data]
+  );
+
+  const listaConPosicion = useMemo(
+    () => (rankingQuery.data ?? []).map((item, indice) => ({ ...item, posicion: indice + 1 })),
+    [rankingQuery.data]
+  );
 
   const filtered = useMemo(() => {
-    const list = rankingQuery.data ?? [];
     const q = normalizeName(query.trim());
-    if (!q) return list;
-    return list.filter((r) => normalizeName(`${r.firstName} ${r.lastName}`).includes(q));
-  }, [rankingQuery.data, query]);
+    if (!q) return listaConPosicion;
+    return listaConPosicion.filter((r) => normalizeName(`${r.firstName} ${r.lastName}`).includes(q));
+  }, [listaConPosicion, query]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -123,18 +135,16 @@ export default function RfevbRankingPage() {
           </p>
 
           <ul className="overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.02] shadow-xl shadow-black/30">
-            {pageItems.map((r, index) => {
-              const position = (currentPage - 1) * PAGE_SIZE + index + 1;
-              return (
+            {pageItems.map((r, index) => (
                 <li key={r.idPersona} className={`${index > 0 ? 'border-t border-white/[0.05]' : ''}`}>
                   <Link
-                    to={playerLink(r, fivbNameIndex)}
+                    to={enlaceJugador(r, indiceEspanoles)}
                     className="group flex items-center gap-4 px-4 py-3 transition hover:bg-white/[0.04]"
                   >
                     <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${medalClasses(position)}`}
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${medalClasses(r.posicion)}`}
                     >
-                      {position}
+                      {r.posicion}
                     </span>
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-fuchsia-500/30 to-cyan-400/20 text-xs font-bold text-slate-100 ring-1 ring-white/10">
                       {initials(r.firstName, r.lastName)}
@@ -151,8 +161,7 @@ export default function RfevbRankingPage() {
                     </span>
                   </Link>
                 </li>
-              );
-            })}
+            ))}
           </ul>
 
           {totalPages > 1 && (

@@ -82,8 +82,10 @@ function FavoriteButton({ active, onClick }: { active: boolean; onClick: () => v
 export default function TournamentDetailPage() {
   const { tournamentNo = '' } = useParams();
   const { data: tournaments } = useTournaments();
+  const tournament = tournaments?.find((t) => t.no === tournamentNo);
+  const status = tournament ? getTournamentStatus(tournament) : null;
   const { data: matches, isLoading: matchesLoading, isError: matchesError, refetch: refetchMatches } =
-    useTournamentMatches(tournamentNo);
+    useTournamentMatches(tournamentNo, status === 'live');
   const { data: teams, isLoading: teamsLoading, isError: teamsError, refetch: refetchTeams } =
     useTournamentTeams(tournamentNo);
   const { isFavorite, toggleFavorite } = useFavoriteTournaments();
@@ -93,8 +95,6 @@ export default function TournamentDetailPage() {
   const [section, setSection] = useState<Section>('all');
   const [resultsView, setResultsView] = useState<ResultsView>('list');
 
-  const tournament = tournaments?.find((t) => t.no === tournamentNo);
-  const status = tournament ? getTournamentStatus(tournament) : null;
   const genderCounterpart = tournament ? findGenderCounterpart(tournament, tournaments ?? []) : undefined;
 
   const phaseMatches = useMemo(() => {
@@ -130,7 +130,9 @@ export default function TournamentDetailPage() {
     return sections;
   }, [phase, pools, bracketMatches, rankingMatches]);
 
-  const displayedMatches = section === 'bracket' ? bracketMatches : section === 'ranking' ? rankingMatches : phaseMatches;
+  const seccionActiva: Section = availableSections.includes(section) ? section : 'all';
+  const displayedMatches =
+    seccionActiva === 'bracket' ? bracketMatches : seccionActiva === 'ranking' ? rankingMatches : phaseMatches;
 
   // Matches only carry team numbers, so the team list supplies the player links.
   const teamsByNo = useMemo(() => new Map((teams ?? []).map((t) => [t.no, t])), [teams]);
@@ -226,7 +228,7 @@ export default function TournamentDetailPage() {
               ))}
             </div>
 
-            {section !== 'pools' && (
+            {seccionActiva !== 'pools' && (
               <ToggleSwitch
                 label="Vista de resultados"
                 value={resultsView}
@@ -247,7 +249,7 @@ export default function TournamentDetailPage() {
                   type="button"
                   onClick={() => setSection(s)}
                   className={`rounded-full px-3 py-1 text-xs font-medium ring-1 transition ${
-                    section === s
+                    seccionActiva === s
                       ? 'bg-white/10 text-white ring-white/20'
                       : 'bg-transparent text-slate-500 ring-white/[0.07] hover:text-slate-300'
                   }`}
@@ -264,11 +266,11 @@ export default function TournamentDetailPage() {
               No se pudieron cargar los partidos.
             </StateMessage>
           )}
-          {matches && section === 'pools' && <GroupStageView pools={pools} teamsByNo={teamsByNo} />}
-          {matches && section !== 'pools' && resultsView === 'bracket' && (
+          {matches && seccionActiva === 'pools' && <GroupStageView pools={pools} teamsByNo={teamsByNo} />}
+          {matches && seccionActiva !== 'pools' && resultsView === 'bracket' && (
             <BracketView matches={displayedMatches} teamsByNo={teamsByNo} />
           )}
-          {matches && section !== 'pools' && resultsView === 'list' && (
+          {matches && seccionActiva !== 'pools' && resultsView === 'list' && (
             <ResultsList matches={displayedMatches} teamsByNo={teamsByNo} />
           )}
         </div>

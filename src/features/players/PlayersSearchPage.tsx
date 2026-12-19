@@ -2,7 +2,11 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { usePlayerIndex } from './usePlayerIndex';
 import { useRfevbPlayerSearch } from './useRfevbPlayerSearch';
-import { buildFivbNameIndex, findMatchingFivbPlayerInIndex } from './rfevbSearchAdapter';
+import {
+  buildFivbNameIndex,
+  buscarJugadorFivbEnIndiceEspanol,
+  construirIndiceEspanolesFivb,
+} from './rfevbSearchAdapter';
 import { normalizeName } from './rfevbAdapter';
 import PageHeader from '../../components/ui/PageHeader';
 import StateMessage from '../../components/ui/StateMessage';
@@ -17,6 +21,7 @@ export default function PlayersSearchPage() {
   const [query, setQuery] = useState('');
 
   const fivbNameIndex = useMemo(() => buildFivbNameIndex(players ?? []), [players]);
+  const indiceEspanoles = useMemo(() => construirIndiceEspanolesFivb(players ?? []), [players]);
 
   const results = useMemo(() => {
     if (query.trim().length < 2) return [];
@@ -38,8 +43,8 @@ export default function PlayersSearchPage() {
   const rfevbSearch = useRfevbPlayerSearch(query);
   const rfevbOnlyResults = useMemo(() => {
     if (!players) return [];
-    return rfevbSearch.results.filter((r) => findMatchingFivbPlayerInIndex(r, fivbNameIndex) === null);
-  }, [players, fivbNameIndex, rfevbSearch.results]);
+    return rfevbSearch.results.filter((r) => buscarJugadorFivbEnIndiceEspanol(r, indiceEspanoles) === null);
+  }, [players, indiceEspanoles, rfevbSearch.results]);
 
   if (isLoading) {
     return (
