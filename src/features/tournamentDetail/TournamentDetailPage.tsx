@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useMemo } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useTournaments } from '../tournaments/useTournaments';
 import { useTournamentMatches } from '../matches/useTournamentMatches';
 import { useTournamentTeams } from '../teams/useTournamentTeams';
@@ -9,6 +9,7 @@ import { getTournamentStatus, STATUS_LABELS } from '../tournaments/tournamentSta
 import { findGenderCounterpart } from '../tournaments/genderCounterpart';
 import { groupRounds } from '../matches/matchSlots';
 import { classifyMainDrawSections } from '../matches/matchSections';
+import { normalizeName } from '../players/rfevbAdapter';
 import ResultsList from '../matches/ResultsList';
 import BracketView from '../matches/BracketView';
 import GroupStageView from '../matches/GroupStageView';
@@ -16,6 +17,8 @@ import TeamsTable from '../teams/TeamsTable';
 import RankingTable from '../teams/RankingTable';
 import StateMessage from '../../components/ui/StateMessage';
 import ToggleSwitch from '../../components/ui/ToggleSwitch';
+import { useTituloPagina } from '../../lib/useTituloPagina';
+import type { Match, Team } from '../../api/types';
 
 /** VIS round phases: 3 = qualification, 4 = main draw. */
 const PHASE_QUALIFICATION = 3;
@@ -79,23 +82,60 @@ function FavoriteButton({ active, onClick }: { active: boolean; onClick: () => v
   );
 }
 
+function coincideEquipo(equipo: Team | undefined, textoFallback: string, consultaNorm: string): boolean {
+  if (normalizeName(textoFallback).includes(consultaNorm)) return true;
+  if (!equipo) return false;
+  return (
+    normalizeName(equipo.player1Name).includes(consultaNorm) ||
+    normalizeName(equipo.player2Name).includes(consultaNorm) ||
+    equipo.federationCode.toUpperCase().includes(consultaNorm)
+  );
+}
+
+function coincidePartido(partido: Match, equiposPorNo: Map<string, Team>, consultaNorm: string): boolean {
+  return (
+    coincideEquipo(equiposPorNo.get(partido.noTeamA), partido.teamAName, consultaNorm) ||
+    coincideEquipo(equiposPorNo.get(partido.noTeamB), partido.teamBName, consultaNorm)
+  );
+}
+
 export default function TournamentDetailPage() {
   const { tournamentNo = '' } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+
   const { data: tournaments } = useTournaments();
   const tournament = tournaments?.find((t) => t.no === tournamentNo);
   const status = tournament ? getTournamentStatus(tournament) : null;
+  useTituloPagina(tournament?.title ?? 'Torneo');
+
   const { data: matches, isLoading: matchesLoading, isError: matchesError, refetch: refetchMatches } =
     useTournamentMatches(tournamentNo, status === 'live');
   const { data: teams, isLoading: teamsLoading, isError: teamsError, refetch: refetchTeams } =
     useTournamentTeams(tournamentNo);
   const { isFavorite, toggleFavorite } = useFavoriteTournaments();
 
-  const [tab, setTab] = useState<Tab>('results');
-  const [phase, setPhase] = useState<Phase>('mainDraw');
-  const [section, setSection] = useState<Section>('all');
-  const [resultsView, setResultsView] = useState<ResultsView>('list');
+  const tabRaw = searchParams.get('tab');
+  const tab: Tab = tabRaw === 'ranking' || tabRaw === 'teams' ? tabRaw : 'results';
+  const phase: Phase = searchParams.get('fase') === 'qualification' ? 'qualification' : 'mainDraw';
+  const sectionRaw = searchParams.get('seccion');
+  const section: Section =
+    sectionRaw === 'pools' || sectionRaw === 'bracket' || sectionRaw === 'ranking' ? sectionRaw : 'all';
+  const resultsView: ResultsView = searchParams.get('vista') === 'bracket' ? 'bracket' : 'list';
+  const busqueda = searchParams.get('q') ?? '';
+
+  const actualizarParametros = (cambios: Record<string, string | null>) => {
+    const siguiente = new URLSearchParams(searchParams);
+    for (const [clave, valor] of Object.entries(cambios)) {
+      if (!valor) siguiente.delete(clave);
+      else siguiente.set(clave, valor);
+    }
+    setSearchParams(siguiente, { replace: true });
+  };
 
   const genderCounterpart = tournament ? findGenderCounterpart(tournament, tournaments ?? []) : undefined;
+
+  const teamsByNo = useMemo(() => new Map((teams ?? []).map((t) => [t.no, t])), [teams]);
+  const busquedaNorm = useMemo(() => normalizeName(busqueda), [busqueda]);
 
   const phaseMatches = useMemo(() => {
     if (!matches) return [];
@@ -103,9 +143,6 @@ export default function TournamentDetailPage() {
     return matches.filter((m) => m.roundPhase === wanted);
   }, [matches, phase]);
 
-  // Main-draw rounds bucketed into pools / knockout bracket / other ranking
-  // rounds (e.g. "Classification 25-29" placement matches), so each can be
-  // shown on its own instead of all mixed together.
   const mainDrawGroups = useMemo(() => groupRounds(phaseMatches), [phaseMatches]);
   const mainDrawSections = useMemo(() => classifyMainDrawSections(mainDrawGroups), [mainDrawGroups]);
   const pools = useMemo(
@@ -131,11 +168,29 @@ export default function TournamentDetailPage() {
   }, [phase, pools, bracketMatches, rankingMatches]);
 
   const seccionActiva: Section = availableSections.includes(section) ? section : 'all';
-  const displayedMatches =
+  const partidosBase =
     seccionActiva === 'bracket' ? bracketMatches : seccionActiva === 'ranking' ? rankingMatches : phaseMatches;
 
-  // Matches only carry team numbers, so the team list supplies the player links.
-  const teamsByNo = useMemo(() => new Map((teams ?? []).map((t) => [t.no, t])), [teams]);
+  const displayedMatches = useMemo(() => {
+    if (!busquedaNorm) return partidosBase;
+    return partidosBase.filter((m) => coincidePartido(m, teamsByNo, busquedaNorm));
+  }, [partidosBase, teamsByNo, busquedaNorm]);
+
+  const poolsFiltrados = useMemo(() => {
+    if (!busquedaNorm) return pools;
+    return pools
+      .map((pool) => ({
+        ...pool,
+        matches: pool.matches.filter((m) => coincidePartido(m, teamsByNo, busquedaNorm)),
+      }))
+      .filter((pool) => pool.matches.length > 0);
+  }, [pools, teamsByNo, busquedaNorm]);
+
+  const equiposFiltrados = useMemo(() => {
+    if (!teams) return undefined;
+    if (!busquedaNorm) return teams;
+    return teams.filter((t) => coincideEquipo(t, '', busquedaNorm));
+  }, [teams, busquedaNorm]);
 
   return (
     <div>
@@ -188,12 +243,12 @@ export default function TournamentDetailPage() {
         <FavoriteButton active={isFavorite(tournamentNo)} onClick={() => toggleFavorite(tournamentNo)} />
       </div>
 
-      <div className="mb-6 flex gap-1 rounded-xl border border-white/[0.07] bg-white/[0.02] p-1">
+      <div className="mb-5 flex gap-1 rounded-xl border border-white/[0.07] bg-white/[0.02] p-1">
         {(['results', 'ranking', 'teams'] as const).map((t) => (
           <button
             key={t}
             type="button"
-            onClick={() => setTab(t)}
+            onClick={() => actualizarParametros({ tab: t === 'results' ? null : t })}
             className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition ${
               tab === t
                 ? 'bg-gradient-to-r from-fuchsia-500 to-violet-500 text-white shadow-lg shadow-fuchsia-500/25'
@@ -205,6 +260,28 @@ export default function TournamentDetailPage() {
         ))}
       </div>
 
+      <div className="relative mb-6 max-w-md">
+        <svg
+          className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          aria-hidden="true"
+        >
+          <circle cx="9" cy="9" r="6" />
+          <path d="M13.5 13.5L17 17" strokeLinecap="round" />
+        </svg>
+        <input
+          type="search"
+          placeholder="Filtrar por pareja o país (ej. ESP)..."
+          value={busqueda}
+          onChange={(e) => actualizarParametros({ q: e.target.value || null })}
+          className="w-full rounded-xl border border-white/10 bg-white/[0.03] py-2 pl-10 pr-4 text-sm text-slate-100 shadow-lg shadow-black/20 outline-none transition placeholder:text-slate-500 hover:border-white/20 focus:border-fuchsia-400/60 focus:ring-2 focus:ring-fuchsia-500/20"
+          aria-label="Filtrar dentro del torneo"
+        />
+      </div>
+
       {tab === 'results' && (
         <div>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -213,10 +290,7 @@ export default function TournamentDetailPage() {
                 <button
                   key={p}
                   type="button"
-                  onClick={() => {
-                    setPhase(p);
-                    setSection('all');
-                  }}
+                  onClick={() => actualizarParametros({ fase: p === 'mainDraw' ? null : p, seccion: null })}
                   className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ring-1 transition ${
                     phase === p
                       ? 'bg-white/10 text-white ring-white/20'
@@ -232,7 +306,7 @@ export default function TournamentDetailPage() {
               <ToggleSwitch
                 label="Vista de resultados"
                 value={resultsView}
-                onChange={setResultsView}
+                onChange={(v) => actualizarParametros({ vista: v === 'list' ? null : v })}
                 options={[
                   { value: 'list', label: 'Lista', icon: <ListIcon /> },
                   { value: 'bracket', label: 'Cuadro', icon: <BracketIcon /> },
@@ -247,7 +321,7 @@ export default function TournamentDetailPage() {
                 <button
                   key={s}
                   type="button"
-                  onClick={() => setSection(s)}
+                  onClick={() => actualizarParametros({ seccion: s === 'all' ? null : s })}
                   className={`rounded-full px-3 py-1 text-xs font-medium ring-1 transition ${
                     seccionActiva === s
                       ? 'bg-white/10 text-white ring-white/20'
@@ -266,7 +340,7 @@ export default function TournamentDetailPage() {
               No se pudieron cargar los partidos.
             </StateMessage>
           )}
-          {matches && seccionActiva === 'pools' && <GroupStageView pools={pools} teamsByNo={teamsByNo} />}
+          {matches && seccionActiva === 'pools' && <GroupStageView pools={poolsFiltrados} teamsByNo={teamsByNo} />}
           {matches && seccionActiva !== 'pools' && resultsView === 'bracket' && (
             <BracketView matches={displayedMatches} teamsByNo={teamsByNo} />
           )}
@@ -284,7 +358,7 @@ export default function TournamentDetailPage() {
               No se pudo cargar la clasificación.
             </StateMessage>
           )}
-          {teams && <RankingTable teams={teams} />}
+          {equiposFiltrados && <RankingTable teams={equiposFiltrados} />}
         </div>
       )}
 
@@ -296,7 +370,7 @@ export default function TournamentDetailPage() {
               No se pudieron cargar los equipos.
             </StateMessage>
           )}
-          {teams && <TeamsTable teams={teams} matches={matches ?? []} />}
+          {equiposFiltrados && <TeamsTable teams={equiposFiltrados} matches={matches ?? []} />}
         </div>
       )}
     </div>

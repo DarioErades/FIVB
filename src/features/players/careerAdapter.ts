@@ -75,5 +75,9 @@ export function getPlayerCareerEntries(
     entries.push({ tournament, partnerNo, rank: entry.rank, earnedPoints: entry.earnedPoints });
   }
 
-  return entries.sort((a, b) => b.tournament.season - a.tournament.season);
+  return entries.sort((a, b) => {
+    const fechaDiff = (b.tournament.startDate || '').localeCompare(a.tournament.startDate || '');
+    if (fechaDiff !== 0) return fechaDiff;
+    return b.tournament.season - a.tournament.season;
+  });
 }
