@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTournaments } from '../tournaments/useTournaments';
 import { useTeamRoster } from '../players/useTeamRoster';
 import { usePlayerIndex } from '../players/usePlayerIndex';
@@ -7,13 +7,9 @@ import { buildPointsLeaderboard, type LeaderboardFilters, type LeaderboardMode }
 import Select from '../../components/ui/Select';
 import PageHeader from '../../components/ui/PageHeader';
 import StateMessage from '../../components/ui/StateMessage';
-
-function medalClasses(position: number): string {
-  if (position === 1) return 'bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950 shadow-lg shadow-amber-500/30';
-  if (position === 2) return 'bg-gradient-to-br from-slate-200 to-slate-400 text-slate-900 shadow-lg shadow-slate-400/20';
-  if (position === 3) return 'bg-gradient-to-br from-orange-400 to-orange-600 text-orange-950 shadow-lg shadow-orange-500/25';
-  return 'bg-white/[0.06] text-slate-400 ring-1 ring-white/10';
-}
+import { getFederationFlag } from '../../lib/countryFlags';
+import { clasesMedalla } from '../../lib/estilosPuesto';
+import { useTituloPagina } from '../../lib/useTituloPagina';
 
 const MODE_OPTIONS: { value: LeaderboardMode; label: string; hint: string; description: string }[] = [
   {
@@ -37,18 +33,54 @@ const MODE_OPTIONS: { value: LeaderboardMode; label: string; hint: string; descr
 ];
 
 export default function RankingsPage() {
+  useTituloPagina('Clasificación FIVB');
+
   const tournamentsQuery = useTournaments();
   const rosterQuery = useTeamRoster();
   const playersQuery = usePlayerIndex();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [filters, setFilters] = useState<LeaderboardFilters>({ mode: 'global', season: null, gender: 'all' });
+  const modoRaw = searchParams.get('modo');
+  const mode: LeaderboardMode = modoRaw === 'ranking' || modoRaw === 'entry' ? modoRaw : 'global';
+  const temporadaRaw = Number(searchParams.get('temporada'));
+  const season = Number.isInteger(temporadaRaw) && temporadaRaw > 0 ? temporadaRaw : null;
+  const generoRaw = searchParams.get('genero');
+  const gender: LeaderboardFilters['gender'] = generoRaw === 'M' || generoRaw === 'W' ? generoRaw : 'all';
+  const federation = searchParams.get('pais') ?? '';
+  const search = searchParams.get('q') ?? '';
+
+  const filters: LeaderboardFilters = useMemo(
+    () => ({ mode, season, gender, federation, search }),
+    [mode, season, gender, federation, search]
+  );
+
+  const actualizar = (cambios: Record<string, string | null>) => {
+    const siguiente = new URLSearchParams(searchParams);
+    for (const [clave, valor] of Object.entries(cambios)) {
+      if (!valor) siguiente.delete(clave);
+      else siguiente.set(clave, valor);
+    }
+    setSearchParams(siguiente, { replace: true });
+  };
 
   const seasons = useMemo(
-    () => Array.from(new Set((tournamentsQuery.data ?? []).map((t) => t.season)))
-      .filter((s) => s > 0)
-      .sort((a, b) => b - a),
+    () =>
+      Array.from(new Set((tournamentsQuery.data ?? []).map((t) => t.season)))
+        .filter((s) => s > 0)
+        .sort((a, b) => b - a),
     [tournamentsQuery.data]
   );
+
+  const federaciones = useMemo(() => {
+    const codigos = Array.from(
+      new Set((playersQuery.data ?? []).map((p) => p.federationCode).filter(Boolean))
+    ).sort((a, b) => {
+      if (a === 'ESP') return -1;
+      if (b === 'ESP') return 1;
+      return a.localeCompare(b);
+    });
+    return codigos;
+  }, [playersQuery.data]);
 
   const leaderboard = useMemo(() => {
     if (!tournamentsQuery.data || !rosterQuery.data || !playersQuery.data) return null;
@@ -57,6 +89,7 @@ export default function RankingsPage() {
 
   const isLoading = tournamentsQuery.isLoading || rosterQuery.isLoading || playersQuery.isLoading;
   const isError = tournamentsQuery.isError || rosterQuery.isError || playersQuery.isError;
+  const actualizando = rosterQuery.isFetching || playersQuery.isFetching;
 
   if (isLoading) {
     return (
@@ -85,17 +118,30 @@ export default function RankingsPage() {
 
   return (
     <div>
-      <PageHeader
-        eyebrow="Top de puntos"
-        title="Clasificación"
-        subtitle="Puntos ganados por cada jugador en sus torneos."
-      />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <PageHeader
+          eyebrow="Top de puntos"
+          title="Clasificación"
+          subtitle="Puntos ganados por cada jugador en sus torneos."
+        />
+        <button
+          type="button"
+          onClick={() => {
+            void rosterQuery.recargarRoster();
+            void playersQuery.recargarIndice();
+          }}
+          disabled={actualizando}
+          className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-slate-400 transition hover:bg-white/[0.07] hover:text-slate-200 disabled:opacity-50"
+        >
+          {actualizando ? 'Actualizando...' : 'Actualizar datos'}
+        </button>
+      </div>
 
       <div className="mb-4 max-w-md">
         <Select
           label="Tipo de clasificación"
           value={filters.mode}
-          onChange={(v) => setFilters((f) => ({ ...f, mode: v as LeaderboardMode }))}
+          onChange={(v) => actualizar({ modo: v === 'global' ? null : v })}
           options={MODE_OPTIONS.map((m) => ({ value: m.value, label: m.label, hint: m.hint }))}
         />
       </div>
@@ -112,25 +158,61 @@ export default function RankingsPage() {
         </span>
       </div>
 
-      <div className="mb-7 grid gap-3 sm:grid-cols-2 lg:max-w-lg">
+      <div className="mb-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="relative">
+          <svg
+            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            aria-hidden="true"
+          >
+            <circle cx="9" cy="9" r="6" />
+            <path d="M13.5 13.5L17 17" strokeLinecap="round" />
+          </svg>
+          <input
+            type="search"
+            placeholder="Buscar jugador..."
+            value={search}
+            onChange={(e) => actualizar({ q: e.target.value || null })}
+            className="w-full rounded-xl border border-white/10 bg-white/[0.03] py-2.5 pl-10 pr-4 text-sm text-slate-100 shadow-lg shadow-black/20 outline-none transition placeholder:text-slate-500 hover:border-white/20 focus:border-fuchsia-400/60 focus:ring-2 focus:ring-fuchsia-500/20"
+            aria-label="Buscar jugador en la clasificación"
+          />
+        </div>
+
         <Select
           label="Temporada"
           value={filters.mode === 'global' && filters.season !== null ? String(filters.season) : ''}
-          onChange={(v) => setFilters((f) => ({ ...f, season: v ? Number(v) : null }))}
+          onChange={(v) => actualizar({ temporada: v || null })}
           options={[
             { value: '', label: 'Todas las temporadas' },
             ...seasons.map((s) => ({ value: String(s), label: String(s) })),
           ]}
           className={filters.mode !== 'global' ? 'pointer-events-none opacity-40' : ''}
         />
+
         <Select
           label="Género"
           value={filters.gender}
-          onChange={(v) => setFilters((f) => ({ ...f, gender: v as LeaderboardFilters['gender'] }))}
+          onChange={(v) => actualizar({ genero: v === 'all' ? null : v })}
           options={[
             { value: 'all', label: 'Todos los géneros' },
             { value: 'M', label: 'Masculino' },
             { value: 'W', label: 'Femenino' },
+          ]}
+        />
+
+        <Select
+          label="Federación"
+          value={federation}
+          onChange={(v) => actualizar({ pais: v || null })}
+          options={[
+            { value: '', label: 'Todas las federaciones' },
+            ...federaciones.map((code) => ({
+              value: code,
+              label: `${getFederationFlag(code) ? `${getFederationFlag(code)} ` : ''}${code}`,
+            })),
           ]}
         />
       </div>
@@ -146,6 +228,7 @@ export default function RankingsPage() {
           {leaderboard.map((entry, index) => {
             const position = index + 1;
             const share = maxPoints > 0 ? (entry.points / maxPoints) * 100 : 0;
+            const bandera = getFederationFlag(entry.federationCode);
             return (
               <li
                 key={entry.playerNo}
@@ -159,7 +242,7 @@ export default function RankingsPage() {
                   aria-hidden="true"
                 />
                 <span
-                  className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${medalClasses(position)}`}
+                  className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${clasesMedalla(position)}`}
                 >
                   {position}
                 </span>
@@ -173,6 +256,7 @@ export default function RankingsPage() {
                   <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                     {entry.federationCode && (
                       <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-medium text-slate-400">
+                        {bandera && <span className="mr-1">{bandera}</span>}
                         {entry.federationCode}
                       </span>
                     )}

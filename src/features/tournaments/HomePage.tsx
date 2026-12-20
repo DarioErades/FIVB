@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTournaments } from './useTournaments';
 import { filterTournaments, type TournamentFilterState } from './filterTournaments';
-import { getTournamentStatus } from './tournamentStatus';
+import { ALL_CATEGORIES, type TournamentCategory } from './categories';
+import { getTournamentStatus, type TournamentStatus } from './tournamentStatus';
 import { useFavoriteTournaments } from './useFavoriteTournaments';
 import TournamentFilters from './TournamentFilters';
 import TournamentTable from './TournamentTable';
@@ -9,16 +11,13 @@ import LiveMatches from './LiveMatches';
 import PageHeader from '../../components/ui/PageHeader';
 import StateMessage from '../../components/ui/StateMessage';
 import Pagination from '../../components/ui/Pagination';
+import { useTituloPagina } from '../../lib/useTituloPagina';
 import type { Tournament } from '../../api/types';
 
-// Rendering every match of tournaments at once (thousands of rows and
-// images) is what made mobile scrolling stutter and images pop in mid-scroll
-// — paging the list keeps the DOM small regardless of how many tournaments
-// the season has.
 const PAGE_SIZE = 30;
+const CATEGORIAS_VALIDAS = new Set<string>(ALL_CATEGORIES);
+const ESTADOS_VALIDOS = new Set<string>(['all', 'live', 'upcoming', 'finished', 'unknown']);
 
-// Sub-order for tournaments currently in play: Spain first, then Elite16,
-// Challenge and Future, with everything else falling back to date order.
 function liveSubRank(t: Tournament): number {
   if (t.countryName === 'Spain') return 0;
   if (t.category === 'Elite16') return 1;
@@ -27,18 +26,58 @@ function liveSubRank(t: Tournament): number {
   return 4;
 }
 
-const EMPTY_FILTERS: TournamentFilterState = {
-  seasons: [],
-  categories: [],
-  gender: 'all',
-  status: 'all',
-  search: '',
-};
+function leerFiltrosDesdeUrl(params: URLSearchParams): {
+  filtros: TournamentFilterState;
+  soloFavoritos: boolean;
+  pagina: number;
+} {
+  const temporadaRaw = Number(params.get('temporada'));
+  const seasons = Number.isInteger(temporadaRaw) && temporadaRaw > 0 ? [temporadaRaw] : [];
+  const categories = (params.get('cat') ?? '')
+    .split(',')
+    .filter((c): c is TournamentCategory => CATEGORIAS_VALIDAS.has(c));
+  const generoRaw = params.get('genero');
+  const gender: TournamentFilterState['gender'] = generoRaw === 'M' || generoRaw === 'W' ? generoRaw : 'all';
+  const estadoRaw = params.get('estado') ?? 'all';
+  const status: TournamentFilterState['status'] = ESTADOS_VALIDOS.has(estadoRaw)
+    ? (estadoRaw as 'all' | TournamentStatus)
+    : 'all';
+  const search = params.get('q') ?? '';
+  const soloFavoritos = params.get('fav') === '1';
+  const paginaRaw = Number(params.get('pagina'));
+  const pagina = Number.isInteger(paginaRaw) && paginaRaw >= 1 ? paginaRaw : 1;
+
+  return {
+    filtros: { seasons, categories, gender, status, search },
+    soloFavoritos,
+    pagina,
+  };
+}
+
+function escribirFiltrosEnUrl(
+  filtros: TournamentFilterState,
+  soloFavoritos: boolean,
+  pagina: number
+): URLSearchParams {
+  const siguiente = new URLSearchParams();
+  if (filtros.search) siguiente.set('q', filtros.search);
+  if (filtros.seasons[0] !== undefined) siguiente.set('temporada', String(filtros.seasons[0]));
+  if (filtros.gender !== 'all') siguiente.set('genero', filtros.gender);
+  if (filtros.status !== 'all') siguiente.set('estado', filtros.status);
+  if (filtros.categories.length > 0) siguiente.set('cat', filtros.categories.join(','));
+  if (soloFavoritos) siguiente.set('fav', '1');
+  if (pagina > 1) siguiente.set('pagina', String(pagina));
+  return siguiente;
+}
 
 export default function HomePage() {
+  useTituloPagina('Torneos');
+
   const { data: tournaments, isLoading, isError, refetch } = useTournaments();
-  const [filters, setFilters] = useState<TournamentFilterState>(EMPTY_FILTERS);
-  const { isFavorite, toggleFavorite } = useFavoriteTournaments();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { favorites, isFavorite, toggleFavorite } = useFavoriteTournaments();
+
+  const { filtros, soloFavoritos, pagina } = useMemo(() => leerFiltrosDesdeUrl(searchParams), [searchParams]);
 
   const seasons = useMemo(
     () => Array.from(new Set((tournaments ?? []).map((t) => t.season))).sort((a, b) => b - a),
@@ -46,10 +85,8 @@ export default function HomePage() {
   );
 
   const filtered = useMemo(() => {
-    const result = filterTournaments(tournaments ?? [], filters);
-    // Tournaments currently being played always come first (ordered by
-    // liveSubRank below), favourites come next, and everything else follows
-    // in newest-to-oldest order.
+    const base = filterTournaments(tournaments ?? [], filtros);
+    const result = soloFavoritos ? base.filter((t) => isFavorite(t.no)) : base;
     return [...result].sort((a, b) => {
       const aLive = getTournamentStatus(a) === 'live';
       const bLive = getTournamentStatus(b) === 'live';
@@ -63,27 +100,39 @@ export default function HomePage() {
       if (favDiff !== 0) return favDiff;
       return b.startDate.localeCompare(a.startDate);
     });
-  }, [tournaments, filters, isFavorite]);
+  }, [tournaments, filtros, soloFavoritos, isFavorite]);
 
   const liveCount = useMemo(
     () => (tournaments ?? []).filter((t) => getTournamentStatus(t) === 'live').length,
     [tournaments]
   );
 
-  const [page, setPage] = useState(1);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
+  const currentPage = Math.min(pagina, pageCount);
   const paged = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
-  // Jump back to page 1 whenever the filters change the result set, so the
-  // user never lands on a now out-of-range page.
-  const handleFiltersChange = (next: TournamentFilterState) => {
-    setFilters(next);
-    setPage(1);
+  const hayFiltrosActivos =
+    Boolean(filtros.search) ||
+    filtros.seasons.length > 0 ||
+    filtros.categories.length > 0 ||
+    filtros.gender !== 'all' ||
+    filtros.status !== 'all' ||
+    soloFavoritos;
+
+  const actualizarFiltros = (next: TournamentFilterState) => {
+    setSearchParams(escribirFiltrosEnUrl(next, soloFavoritos, 1), { replace: true });
+  };
+
+  const cambiarSoloFavoritos = (activo: boolean) => {
+    setSearchParams(escribirFiltrosEnUrl(filtros, activo, 1), { replace: true });
+  };
+
+  const limpiarFiltros = () => {
+    setSearchParams(new URLSearchParams(), { replace: true });
   };
 
   const goToPage = (nextPage: number) => {
-    setPage(nextPage);
+    setSearchParams(escribirFiltrosEnUrl(filtros, soloFavoritos, nextPage), { replace: true });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -105,7 +154,16 @@ export default function HomePage() {
         }`}
       />
       <LiveMatches tournaments={tournaments ?? []} />
-      <TournamentFilters seasons={seasons} value={filters} onChange={handleFiltersChange} />
+      <TournamentFilters
+        seasons={seasons}
+        value={filtros}
+        onChange={actualizarFiltros}
+        soloFavoritos={soloFavoritos}
+        alCambiarSoloFavoritos={cambiarSoloFavoritos}
+        cantidadFavoritos={favorites.size}
+        hayFiltrosActivos={hayFiltrosActivos}
+        alLimpiar={limpiarFiltros}
+      />
       <TournamentTable tournaments={paged} isFavorite={isFavorite} onToggleFavorite={toggleFavorite} />
       <Pagination page={currentPage} pageCount={pageCount} onChange={goToPage} />
     </div>

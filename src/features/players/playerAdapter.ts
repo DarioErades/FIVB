@@ -1,4 +1,4 @@
-import { visRequest, attr, attrNum } from '../../api/visClient';
+import { visRequest, visRequestElement, attr, attrNum } from '../../api/visClient';
 import type { PlayerSummary, PlayerDetail } from '../../api/types';
 
 const SUMMARY_FIELDS = 'No FirstName LastName FederationCode Gender';
@@ -7,7 +7,6 @@ const DETAIL_FIELDS =
   'BeachHighSpike BeachHighBlock BeachHighJump BeachHighStand ' +
   'BeachNbSelOG BeachNbSelWC BeachNbSelOther ' +
   'PortraitPhotoUri InstagramUrl TwitterUrl FacebookUrl WebSite';
-const VIS_BASE_URL = 'https://www.fivb.org/Vis2009/XmlRequest.asmx';
 
 export async function fetchAllPlayerSummaries(): Promise<PlayerSummary[]> {
   const elements = await visRequest('GetPlayerList', SUMMARY_FIELDS);
@@ -15,15 +14,11 @@ export async function fetchAllPlayerSummaries(): Promise<PlayerSummary[]> {
 }
 
 export async function fetchPlayer(playerNo: string): Promise<PlayerDetail> {
-  const requestXml = `<Request Type='GetPlayer' No='${playerNo}' Fields='${DETAIL_FIELDS}'/>`;
-  const url = `${VIS_BASE_URL}/GetPlayer?Request=${encodeURIComponent(requestXml)}`;
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`VIS API request failed: ${response.status} ${response.statusText}`);
+  const root = await visRequestElement('GetPlayer', DETAIL_FIELDS, { No: playerNo });
+  if (!attr(root, 'No')) {
+    throw new Error(`Jugador no encontrado: ${playerNo}`);
   }
-  const text = await response.text();
-  const doc = new DOMParser().parseFromString(text, 'application/xml');
-  return parsePlayerDetail(doc.documentElement);
+  return parsePlayerDetail(root);
 }
 
 function parsePlayerSummary(el: Element): PlayerSummary {

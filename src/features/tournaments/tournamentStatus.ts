@@ -1,4 +1,5 @@
 import type { Tournament } from '../../api/types';
+import { hoyIso } from '../../lib/fechaLocal';
 
 export type TournamentStatus = 'live' | 'upcoming' | 'finished' | 'unknown';
 
@@ -10,7 +11,7 @@ export const STATUS_LABELS: Record<TournamentStatus, string> = {
 };
 
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return hoyIso();
 }
 
 /** Dates are plain ISO days (YYYY-MM-DD), so lexicographic comparison is chronological. */

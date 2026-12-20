@@ -3,16 +3,18 @@ interface CachedIndexConfig<T> {
   storeName: string;
   version: number;
   fetchAll: () => Promise<T[]>;
+  ttlMs?: number;
+  forzarRecarga?: boolean;
+  alRefrescar?: (items: T[]) => void;
 }
 
 interface StoredEntry<T> {
   version: number;
   items: T[];
+  cachedAt?: number;
 }
 
-// Each cached list gets its own physical IndexedDB database (named by
-// dbName+storeName), so there's never a need to coordinate multiple object
-// stores — and their version numbers — inside one shared database.
+// Cada índice usa su propia BD física para no coordinar versiones de object stores.
 function physicalDbName(dbName: string, storeName: string): string {
   return `${dbName}::${storeName}`;
 }
@@ -46,17 +48,67 @@ function putEntry<T>(db: IDBDatabase, storeName: string, entry: StoredEntry<T>):
   });
 }
 
-export async function loadCachedIndex<T>({ dbName, storeName, version, fetchAll }: CachedIndexConfig<T>): Promise<T[]> {
+function estaCaducado(entrada: StoredEntry<unknown>, ttlMs?: number): boolean {
+  if (ttlMs === undefined) return false;
+  if (entrada.cachedAt === undefined) return true;
+  return Date.now() - entrada.cachedAt > ttlMs;
+}
+
+const recargasEnCurso = new Map<string, Promise<void>>();
+
+export async function loadCachedIndex<T>({
+  dbName,
+  storeName,
+  version,
+  fetchAll,
+  ttlMs,
+  forzarRecarga = false,
+  alRefrescar,
+}: CachedIndexConfig<T>): Promise<T[]> {
+  const clave = physicalDbName(dbName, storeName);
   const db = await openDb(dbName, storeName);
   try {
     const cached = await getEntry<T>(db, storeName);
-    if (cached && cached.version === version) {
+    if (!forzarRecarga && cached && cached.version === version) {
+      if (estaCaducado(cached, ttlMs) && !recargasEnCurso.has(clave)) {
+        const tarea = (async () => {
+          try {
+            const nuevos = await fetchAll();
+            const dbSegundoPlano = await openDb(dbName, storeName);
+            try {
+              await putEntry(dbSegundoPlano, storeName, { version, items: nuevos, cachedAt: Date.now() });
+            } finally {
+              dbSegundoPlano.close();
+            }
+            alRefrescar?.(nuevos);
+          } catch {
+            // Si falla la actualización silenciosa, conservamos la copia en caché.
+          } finally {
+            recargasEnCurso.delete(clave);
+          }
+        })();
+        recargasEnCurso.set(clave, tarea);
+      }
       return cached.items;
     }
 
     const items = await fetchAll();
-    await putEntry(db, storeName, { version, items });
+    await putEntry(db, storeName, { version, items, cachedAt: Date.now() });
     return items;
+  } finally {
+    db.close();
+  }
+}
+
+export async function limpiarIndiceCache(dbName: string, storeName: string): Promise<void> {
+  const db = await openDb(dbName, storeName);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).delete('entry');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
   } finally {
     db.close();
   }

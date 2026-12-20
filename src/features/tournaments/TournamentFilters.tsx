@@ -7,9 +7,23 @@ interface Props {
   seasons: number[];
   value: TournamentFilterState;
   onChange: (next: TournamentFilterState) => void;
+  soloFavoritos?: boolean;
+  alCambiarSoloFavoritos?: (activo: boolean) => void;
+  cantidadFavoritos?: number;
+  hayFiltrosActivos?: boolean;
+  alLimpiar?: () => void;
 }
 
-export default function TournamentFilters({ seasons, value, onChange }: Props) {
+export default function TournamentFilters({
+  seasons,
+  value,
+  onChange,
+  soloFavoritos = false,
+  alCambiarSoloFavoritos,
+  cantidadFavoritos = 0,
+  hayFiltrosActivos = false,
+  alLimpiar,
+}: Props) {
   function toggleCategory(category: TournamentCategory) {
     const next = value.categories.includes(category)
       ? value.categories.filter((c) => c !== category)
@@ -76,7 +90,23 @@ export default function TournamentFilters({ seasons, value, onChange }: Props) {
         />
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {alCambiarSoloFavoritos && (cantidadFavoritos > 0 || soloFavoritos) && (
+          <button
+            type="button"
+            onClick={() => alCambiarSoloFavoritos(!soloFavoritos)}
+            aria-pressed={soloFavoritos}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold ring-1 transition ${
+              soloFavoritos
+                ? 'bg-amber-400/20 text-amber-200 ring-amber-400/50 shadow-lg shadow-amber-500/15'
+                : 'bg-white/[0.03] text-slate-400 ring-white/10 hover:bg-white/[0.07] hover:text-amber-200'
+            }`}
+          >
+            <span aria-hidden="true">★</span>
+            Favoritos ({cantidadFavoritos})
+          </button>
+        )}
+
         {ALL_CATEGORIES.map((category) => {
           const active = value.categories.includes(category);
           return (
@@ -95,6 +125,16 @@ export default function TournamentFilters({ seasons, value, onChange }: Props) {
             </button>
           );
         })}
+
+        {hayFiltrosActivos && alLimpiar && (
+          <button
+            type="button"
+            onClick={alLimpiar}
+            className="ml-auto rounded-full px-3 py-1.5 text-xs font-medium text-slate-400 transition hover:bg-white/[0.06] hover:text-white"
+          >
+            Limpiar filtros
+          </button>
+        )}
       </div>
     </div>
   );

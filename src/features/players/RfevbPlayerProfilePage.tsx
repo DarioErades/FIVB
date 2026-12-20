@@ -1,23 +1,35 @@
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { fetchRfevbTournamentsLastYear, todayIsoDate } from './rfevbAdapter';
+import { useRfevbRankingList } from './useRfevbRankingList';
 import StateMessage from '../../components/ui/StateMessage';
-
-function rankClasses(rank: number | null): string {
-  if (rank === 1) return 'bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950';
-  if (rank === 2) return 'bg-gradient-to-br from-slate-200 to-slate-400 text-slate-900';
-  if (rank === 3) return 'bg-gradient-to-br from-orange-400 to-orange-600 text-orange-950';
-  if (rank === null) return 'bg-white/[0.04] text-slate-600 ring-1 ring-white/10';
-  return 'bg-white/[0.06] text-slate-300 ring-1 ring-white/10';
-}
+import { clasesPuesto } from '../../lib/estilosPuesto';
+import { useTituloPagina } from '../../lib/useTituloPagina';
 
 export default function RfevbPlayerProfilePage() {
   const { idPersona = '' } = useParams();
   const [searchParams] = useSearchParams();
-  const firstName = searchParams.get('firstName') ?? '';
-  const lastName = searchParams.get('lastName') ?? '';
-  const points = searchParams.get('points');
-  const gender = searchParams.get('gender');
+  const firstNameParam = searchParams.get('firstName') ?? '';
+  const lastNameParam = searchParams.get('lastName') ?? '';
+  const pointsParam = searchParams.get('points');
+  const genderParam = searchParams.get('gender');
+
+  const faltaInfoCabecera = !firstNameParam && !lastNameParam;
+  const rankingM = useRfevbRankingList('M', faltaInfoCabecera);
+  const rankingW = useRfevbRankingList('W', faltaInfoCabecera);
+
+  const encontrado = faltaInfoCabecera
+    ? rankingM.data?.find((r) => r.idPersona === idPersona) ?? rankingW.data?.find((r) => r.idPersona === idPersona)
+    : undefined;
+
+  const firstName = firstNameParam || encontrado?.firstName || '';
+  const lastName = lastNameParam || encontrado?.lastName || '';
+  const points = pointsParam ?? (encontrado ? String(encontrado.points) : null);
+  const gender = genderParam ?? encontrado?.gender ?? null;
+
+  const nombreCompleto = `${firstName} ${lastName}`.trim();
+  useTituloPagina(nombreCompleto || `Deportista RFEVB #${idPersona}`);
+
   const fechaHasta = todayIsoDate();
 
   const {
@@ -46,11 +58,11 @@ export default function RfevbPlayerProfilePage() {
         </span>
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-            {firstName} {lastName}
+            {nombreCompleto || `Jugador RFEVB #${idPersona}`}
           </h1>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-500">
             <span className="rounded bg-white/[0.06] px-2 py-0.5 font-medium text-slate-300">🇪🇸 ESP</span>
-            {gender === 'W' ? 'Femenino' : 'Masculino'}
+            {gender && <span>{gender === 'W' ? 'Femenino' : 'Masculino'}</span>}
             <span>· Sin ficha en la FIVB</span>
           </p>
         </div>
@@ -90,7 +102,7 @@ export default function RfevbPlayerProfilePage() {
               className={`flex items-center gap-4 px-4 py-3 ${index > 0 ? 'border-t border-white/[0.05]' : ''}`}
             >
               <span
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${rankClasses(entry.rank)}`}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${clasesPuesto(entry.rank)}`}
               >
                 {entry.rank !== null ? `${entry.rank}º` : '—'}
               </span>

@@ -155,6 +155,9 @@ export default function TournamentTable({ tournaments, isFavorite, onToggleFavor
                   <p className="mt-0.5 truncate text-sm text-slate-500">
                     {t.countryName || 'País por confirmar'} · Temporada {t.season}
                   </p>
+                  <p className="mt-1 text-xs font-medium text-slate-400 sm:hidden">
+                    {formatRange(t.startDate, t.endDate)}
+                  </p>
                 </div>
 
                 <div className="hidden shrink-0 text-right sm:block">

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { test, expect, vi, beforeEach } from 'vitest';
-import { loadCachedIndex } from './localIndex';
+import { limpiarIndiceCache, loadCachedIndex } from './localIndex';
 
 beforeEach(async () => {
   indexedDB = new IDBFactory();
@@ -45,4 +45,39 @@ test('refetches when the version changes', async () => {
 
   expect(result).toEqual([{ id: 1 }, { id: 2 }]);
   expect(fetchAllV2).toHaveBeenCalledTimes(1);
+});
+
+test('devuelve caché y revalida en segundo plano cuando caduca el TTL', async () => {
+  const inicial = vi.fn().mockResolvedValue([{ id: 1 }]);
+  await loadCachedIndex({ dbName: 'test-ttl', storeName: 'items', version: 1, fetchAll: inicial, ttlMs: 1000 });
+
+  const actualizado = vi.fn().mockResolvedValue([{ id: 1 }, { id: 2 }]);
+  const alRefrescar = vi.fn();
+  const ahoraOriginal = Date.now;
+  Date.now = () => ahoraOriginal() + 5000;
+  try {
+    const inmediato = await loadCachedIndex({
+      dbName: 'test-ttl',
+      storeName: 'items',
+      version: 1,
+      fetchAll: actualizado,
+      ttlMs: 1000,
+      alRefrescar,
+    });
+    expect(inmediato).toEqual([{ id: 1 }]);
+    await vi.waitFor(() => expect(alRefrescar).toHaveBeenCalledWith([{ id: 1 }, { id: 2 }]));
+  } finally {
+    Date.now = ahoraOriginal;
+  }
+});
+
+test('limpiarIndiceCache fuerza una descarga nueva', async () => {
+  const fetch1 = vi.fn().mockResolvedValue([{ id: 1 }]);
+  await loadCachedIndex({ dbName: 'test-clear', storeName: 'items', version: 1, fetchAll: fetch1 });
+  await limpiarIndiceCache('test-clear', 'items');
+
+  const fetch2 = vi.fn().mockResolvedValue([{ id: 2 }]);
+  const resultado = await loadCachedIndex({ dbName: 'test-clear', storeName: 'items', version: 1, fetchAll: fetch2 });
+  expect(resultado).toEqual([{ id: 2 }]);
+  expect(fetch2).toHaveBeenCalledTimes(1);
 });

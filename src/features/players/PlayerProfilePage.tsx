@@ -6,11 +6,14 @@ import { usePlayerCareer } from './usePlayerCareer';
 import { usePlayerIndex } from './usePlayerIndex';
 import { buildPartnerSummaries } from './careerAdapter';
 import { useRfevbData } from './useRfevbData';
+import { useJugadoresFavoritos } from './useJugadoresFavoritos';
 import { CATEGORY_BADGE_CLASSES, CATEGORY_LABELS } from '../tournaments/categories';
 import { WORLD_RANKING_WINDOW_DAYS, WORLD_RANKING_BEST_RESULTS, daysAgoIso } from '../rankings/rankingRules';
 import { todayIso } from '../tournaments/tournamentStatus';
 import StateMessage from '../../components/ui/StateMessage';
 import { getFederationFlag } from '../../lib/countryFlags';
+import { clasesPuesto } from '../../lib/estilosPuesto';
+import { useTituloPagina } from '../../lib/useTituloPagina';
 import type { PlayerDetail } from '../../api/types';
 
 function calculateAge(birthdate: string): number {
@@ -27,7 +30,6 @@ function formatBirthdate(birthdate: string): string {
   return new Date(birthdate).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
-/** The FIVB feed sometimes stores just a handle ("@name") instead of a full URL. */
 function toSocialUrl(base: string, value: string): string {
   if (/^https?:\/\//i.test(value)) return value;
   return `${base}${value.replace(/^@/, '')}`;
@@ -52,14 +54,6 @@ function PlayerPhoto({ player }: { player: PlayerDetail }) {
   );
 }
 
-function rankClasses(rank: number | null): string {
-  if (rank === 1) return 'bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950';
-  if (rank === 2) return 'bg-gradient-to-br from-slate-200 to-slate-400 text-slate-900';
-  if (rank === 3) return 'bg-gradient-to-br from-orange-400 to-orange-600 text-orange-950';
-  if (rank === null) return 'bg-white/[0.04] text-slate-600 ring-1 ring-white/10';
-  return 'bg-white/[0.06] text-slate-300 ring-1 ring-white/10';
-}
-
 function StatCard({ label, value, compact = false }: { label: string; value: string; compact?: boolean }) {
   return (
     <div className={`rounded-xl border border-white/[0.07] bg-white/[0.025] shadow-lg shadow-black/20 ${compact ? 'p-3' : 'p-4'}`}>
@@ -76,9 +70,12 @@ export default function PlayerProfilePage() {
     queryFn: () => fetchPlayer(playerNo),
     enabled: Boolean(playerNo),
   });
+  useTituloPagina(player ? `${player.firstName} ${player.lastName}` : 'Jugador');
+
   const { data: career, isLoading: careerLoading, isError: careerError } = usePlayerCareer(playerNo);
   const rfevb = useRfevbData(player);
   const { data: playerIndex } = usePlayerIndex();
+  const { esFavorito, alternarFavorito } = useJugadoresFavoritos();
 
   const partners = useMemo(() => {
     if (!career) return [];
@@ -90,28 +87,30 @@ export default function PlayerProfilePage() {
     }));
   }, [career, playerIndex]);
 
-  const stats = useMemo(() => {
-    if (!career) return null;
+  const { stats, torneosTopRanking } = useMemo(() => {
+    if (!career) return { stats: null, torneosTopRanking: new Set<string>() };
     const totalPoints = career.reduce((sum, e) => sum + (e.earnedPoints ?? 0), 0);
 
-    // FIVB's World Ranking only counts a player's best 8 results from the
-    // trailing 365 days, not their full career total.
     const cutoff = daysAgoIso(WORLD_RANKING_WINDOW_DAYS, todayIso());
-    const rankingPoints = career
-      .filter((e) => e.tournament.startDate >= cutoff)
-      .map((e) => e.earnedPoints ?? 0)
-      .sort((a, b) => b - a)
-      .slice(0, WORLD_RANKING_BEST_RESULTS)
-      .reduce((sum, p) => sum + p, 0);
+    const elegibles = career
+      .filter((e) => e.tournament.startDate >= cutoff && (e.earnedPoints ?? 0) > 0)
+      .sort((a, b) => (b.earnedPoints ?? 0) - (a.earnedPoints ?? 0))
+      .slice(0, WORLD_RANKING_BEST_RESULTS);
+
+    const rankingPoints = elegibles.reduce((sum, e) => sum + (e.earnedPoints ?? 0), 0);
+    const idsTop = new Set(elegibles.map((e) => e.tournament.no));
 
     const ranks = career.map((e) => e.rank).filter((r): r is number => r !== null && r > 0);
     const podiums = ranks.filter((r) => r <= 3).length;
     return {
-      tournaments: career.length,
-      rankingPoints,
-      totalPoints,
-      best: ranks.length > 0 ? Math.min(...ranks) : null,
-      podiums,
+      stats: {
+        tournaments: career.length,
+        rankingPoints,
+        totalPoints,
+        best: ranks.length > 0 ? Math.min(...ranks) : null,
+        podiums,
+      },
+      torneosTopRanking: idsTop,
     };
   }, [career]);
 
@@ -124,6 +123,18 @@ export default function PlayerProfilePage() {
     );
   }
 
+  const favorito = esFavorito(player.no);
+  const manoDominante = player.handedness === 'right' ? 'Diestro' : player.handedness === 'left' ? 'Zurdo' : null;
+  const hayDatosFisicos = Boolean(
+    player.heightCm ||
+      player.weightKg ||
+      manoDominante ||
+      player.spikeReachCm ||
+      player.blockReachCm ||
+      player.jumpReachCm ||
+      player.standingReachCm
+  );
+
   return (
     <div>
       <Link
@@ -133,9 +144,9 @@ export default function PlayerProfilePage() {
         <span aria-hidden="true">←</span> Volver a jugadores
       </Link>
 
-      <div className="mb-6 flex flex-wrap items-center gap-4 rounded-2xl border border-white/[0.07] bg-gradient-to-br from-white/[0.06] to-transparent p-6 shadow-2xl shadow-black/40">
-        <PlayerPhoto player={player} />
-        <div className="min-w-0">
+      <div className="mb-6 flex items-start gap-4 rounded-2xl border border-white/[0.07] bg-gradient-to-br from-white/[0.06] to-transparent p-6 shadow-2xl shadow-black/40">
+        <PlayerPhoto key={player.no} player={player} />
+        <div className="min-w-0 flex-1">
           <h1 className="truncate text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
             {player.firstName} {player.lastName}
           </h1>
@@ -202,6 +213,31 @@ export default function PlayerProfilePage() {
             </p>
           )}
         </div>
+        <button
+          type="button"
+          onClick={() =>
+            alternarFavorito({
+              no: player.no,
+              nombre: `${player.firstName} ${player.lastName}`.trim(),
+              federacion: player.federationCode,
+            })
+          }
+          aria-pressed={favorito}
+          aria-label={favorito ? 'Quitar jugador de favoritos' : 'Añadir jugador a favoritos'}
+          className="shrink-0 rounded-xl p-2 text-slate-500 ring-1 ring-white/10 transition hover:bg-white/10 hover:text-amber-300"
+        >
+          <svg
+            viewBox="0 0 20 20"
+            className={`h-5 w-5 ${favorito ? 'fill-amber-400 text-amber-400' : 'fill-none text-current'}`}
+            stroke="currentColor"
+            strokeWidth="1.5"
+          >
+            <path
+              d="M10 2.5l2.36 4.78 5.28.77-3.82 3.72.9 5.26L10 14.6l-4.72 2.43.9-5.26-3.82-3.72 5.28-.77L10 2.5z"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
       </div>
 
       {stats && (
@@ -218,10 +254,11 @@ export default function PlayerProfilePage() {
         </div>
       )}
 
-      {(player.heightCm || player.weightKg || player.spikeReachCm || player.blockReachCm || player.jumpReachCm || player.standingReachCm) && (
+      {hayDatosFisicos && (
         <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {player.heightCm && <StatCard label="Altura" value={`${player.heightCm} cm`} />}
           {player.weightKg && <StatCard label="Peso" value={`${player.weightKg} kg`} />}
+          {manoDominante && <StatCard label="Mano" value={manoDominante} />}
           {player.spikeReachCm && <StatCard label="Alcance de ataque" value={`${player.spikeReachCm} cm`} />}
           {player.blockReachCm && <StatCard label="Alcance de bloqueo" value={`${player.blockReachCm} cm`} />}
           {player.jumpReachCm && <StatCard label="Salto vertical" value={`${player.jumpReachCm} cm`} />}
@@ -256,42 +293,53 @@ export default function PlayerProfilePage() {
 
       {career && career.length > 0 && (
         <ul className="overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.02] shadow-xl shadow-black/30">
-          {career.map((entry, index) => (
-            <li
-              key={entry.tournament.no}
-              className={`flex items-center gap-4 px-4 py-3 transition hover:bg-white/[0.04] ${
-                index > 0 ? 'border-t border-white/[0.05]' : ''
-              }`}
-            >
-              <span
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${rankClasses(entry.rank)}`}
+          {career.map((entry, index) => {
+            const cuentaParaRanking = torneosTopRanking.has(entry.tournament.no);
+            return (
+              <li
+                key={entry.tournament.no}
+                className={`flex items-center gap-4 px-4 py-3 transition hover:bg-white/[0.04] ${
+                  index > 0 ? 'border-t border-white/[0.05]' : ''
+                }`}
               >
-                {entry.rank !== null ? `${entry.rank}º` : '—'}
-              </span>
-              <div className="min-w-0 flex-1">
-                <Link
-                  to={`/tournament/${entry.tournament.no}`}
-                  className="block truncate font-medium text-slate-200 hover:text-fuchsia-300"
+                <span
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${clasesPuesto(entry.rank)}`}
                 >
-                  {entry.tournament.title}
-                </Link>
-                <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span
-                    className={`rounded px-1.5 py-0.5 font-semibold ring-1 ${CATEGORY_BADGE_CLASSES[entry.tournament.category]}`}
+                  {entry.rank !== null ? `${entry.rank}º` : '—'}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <Link
+                    to={`/tournament/${entry.tournament.no}`}
+                    className="block truncate font-medium text-slate-200 hover:text-fuchsia-300"
                   >
-                    {CATEGORY_LABELS[entry.tournament.category]}
-                  </span>
-                  <span>{entry.tournament.season}</span>
-                  <span>·</span>
-                  <span className="truncate">{entry.tournament.countryName}</span>
-                </p>
-              </div>
-              <span className="shrink-0 font-mono text-sm font-bold text-fuchsia-300">
-                {entry.earnedPoints ?? 0}
-                <span className="ml-1 text-xs font-normal text-slate-600">pts</span>
-              </span>
-            </li>
-          ))}
+                    {entry.tournament.title}
+                  </Link>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-semibold ring-1 ${CATEGORY_BADGE_CLASSES[entry.tournament.category]}`}
+                    >
+                      {CATEGORY_LABELS[entry.tournament.category]}
+                    </span>
+                    {cuentaParaRanking && (
+                      <span
+                        title="Incluido en los 8 mejores resultados de los últimos 365 días"
+                        className="rounded bg-fuchsia-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-fuchsia-300 ring-1 ring-fuchsia-400/30"
+                      >
+                        Top 8
+                      </span>
+                    )}
+                    <span>{entry.tournament.season}</span>
+                    <span>·</span>
+                    <span className="truncate">{entry.tournament.countryName}</span>
+                  </p>
+                </div>
+                <span className="shrink-0 font-mono text-sm font-bold text-fuchsia-300">
+                  {entry.earnedPoints ?? 0}
+                  <span className="ml-1 text-xs font-normal text-slate-600">pts</span>
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
 
@@ -381,7 +429,7 @@ export default function PlayerProfilePage() {
                       className={`flex items-center gap-4 px-4 py-3 ${index > 0 ? 'border-t border-white/[0.05]' : ''}`}
                     >
                       <span
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${rankClasses(entry.rank)}`}
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${clasesPuesto(entry.rank)}`}
                       >
                         {entry.rank !== null ? `${entry.rank}º` : '—'}
                       </span>
